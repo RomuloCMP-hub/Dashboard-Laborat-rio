@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Controle de Reparos</title>
+<script src="https://cdn.tailwindcss.com/3.4.16"></script>
+<script>tailwind.config = { darkMode: 'media' }</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  .kpi-value { font-variant-numeric: tabular-nums; }
+  .chart-box { position: relative; height: 260px; }
+  th.sortable { cursor: pointer; user-select: none; }
+</style>
+</head>
+<body class="bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-100 min-h-screen">
+
+<!--
+  CONFIGURAÇÃO
+  CSV_URL: link CSV publicado da aba "Serviços de reparo" (Arquivo > Compartilhar > Publicar na Web).
+  REFRESH_MIN: de quantos em quantos minutos o painel relê a planilha.
+-->
+<script>
+  const CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRUIvXX07iVksgSnXyOcnkahqSfYDBpI_8ifEusoSQBOPyS9VHUFn0GsCnFi-ZQqQ/pub?gid=2141029693&single=true&output=csv';
+  const REFRESH_MIN = 5;
+</script>
+
+<div class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+  <!-- Cabeçalho -->
+  <header class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+    <div>
+      <p class="text-sm text-slate-500 dark:text-slate-400">Serviços de reparo</p>
+      <h1 class="text-2xl font-semibold">Controle de Reparos</h1>
+    </div>
+    <div class="flex items-center gap-3 text-sm">
+      <span id="status" class="text-slate-500 dark:text-slate-400">Carregando…</span>
+      <button id="btnRefresh" class="px-3 py-1.5 rounded-md bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50">Atualizar</button>
+    </div>
+  </header>
+
+  <div id="error" class="hidden rounded-md border border-red-300 bg-red-50 text-red-800 dark:bg-red-950 dark:border-red-800 dark:text-red-200 p-3 text-sm"></div>
+
+  <!-- Filtros -->
+  <section class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-sm">
+      <label class="lg:col-span-2 flex flex-col gap-1">
+        <span class="text-slate-500 dark:text-slate-400">Buscar (nº de série, diagnóstico, observações)</span>
+        <input id="fBusca" type="search" class="rounded-md border border-slate-300 dark:border-slate-600 bg-transparent px-2 py-1.5">
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-slate-500 dark:text-slate-400">De</span>
+        <input id="fDe" type="date" class="rounded-md border border-slate-300 dark:border-slate-600 bg-transparent px-2 py-1.5">
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-slate-500 dark:text-slate-400">Até</span>
+        <input id="fAte" type="date" class="rounded-md border border-slate-300 dark:border-slate-600 bg-transparent px-2 py-1.5">
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-slate-500 dark:text-slate-400">Técnico</span>
+        <select id="fTecnico" class="rounded-md border border-slate-300 dark:border-slate-600 bg-transparent px-2 py-1.5"></select>
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-slate-500 dark:text-slate-400">Modelo</span>
+        <select id="fModelo" class="rounded-md border border-slate-300 dark:border-slate-600 bg-transparent px-2 py-1.5"></select>
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-slate-500 dark:text-slate-400">Expedição</span>
+        <select id="fExpedicao" class="rounded-md border border-slate-300 dark:border-slate-600 bg-transparent px-2 py-1.5"></select>
+      </label>
+      <label class="flex flex-col gap-1">
+        <span class="text-slate-500 dark:text-slate-400">Reclamação</span>
+        <select id="fReclamacao" class="rounded-md border border-slate-300 dark:border-slate-600 bg-transparent px-2 py-1.5">
+          <option value="">Todas</option><option value="SIM">Com reclamação</option><option value="NÃO">Sem reclamação</option>
+        </select>
+      </label>
+      <div class="lg:col-span-3 flex items-end gap-2 flex-wrap">
+        <button data-range="7" class="range px-2 py-1.5 rounded-md border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700">Últimos 7 dias</button>
+        <button data-range="30" class="range px-2 py-1.5 rounded-md border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700">Últimos 30 dias</button>
+        <button id="btnLimpar" class="px-2 py-1.5 rounded-md border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700">Limpar filtros</button>
+      </div>
+      <p id="contagem" class="lg:col-span-2 self-end text-slate-500 dark:text-slate-400 lg:text-right"></p>
+    </div>
+  </section>
+
+  <!-- KPIs -->
+  <section class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4"><p class="text-sm text-slate-500 dark:text-slate-400">Analisados</p><p id="kAnalisados" class="kpi-value text-3xl font-semibold">—</p><p id="kAnalisadosSub" class="text-xs text-slate-500 dark:text-slate-400"></p></div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4"><p class="text-sm text-slate-500 dark:text-slate-400">Reparados</p><p id="kReparados" class="kpi-value text-3xl font-semibold">—</p><p id="kReparadosSub" class="text-xs text-slate-500 dark:text-slate-400"></p></div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4"><p class="text-sm text-slate-500 dark:text-slate-400">Entregues</p><p id="kEntregues" class="kpi-value text-3xl font-semibold text-emerald-600 dark:text-emerald-400">—</p><p class="text-xs text-slate-500 dark:text-slate-400">ENTREGUE + ENTREGUE CLIENTE</p></div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4"><p class="text-sm text-slate-500 dark:text-slate-400">Não entregues</p><p id="kNaoEntregues" class="kpi-value text-3xl font-semibold text-red-600 dark:text-red-400">—</p><p class="text-xs text-slate-500 dark:text-slate-400">NÃO ENTREGUE (+ CLIENTE)</p></div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4"><p class="text-sm text-slate-500 dark:text-slate-400">Aguardando</p><p id="kAguardando" class="kpi-value text-3xl font-semibold text-amber-600 dark:text-amber-400">—</p><p class="text-xs text-slate-500 dark:text-slate-400">expedição em branco</p></div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4"><p class="text-sm text-slate-500 dark:text-slate-400">Reclamações</p><p id="kReclamacoes" class="kpi-value text-3xl font-semibold text-yellow-600 dark:text-yellow-400">—</p><p class="text-xs text-slate-500 dark:text-slate-400">coluna "Reclamação?" preenchida</p></div>
+  </section>
+
+  <!-- Gráficos -->
+  <section class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4 lg:col-span-2">
+      <h2 class="font-medium mb-2">Equipamentos analisados por dia</h2>
+      <div class="chart-box"><canvas id="cDia"></canvas></div>
+    </div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4">
+      <h2 class="font-medium mb-2">Situação da expedição</h2>
+      <div class="chart-box"><canvas id="cExpedicao"></canvas></div>
+    </div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4">
+      <h2 class="font-medium mb-2">Análises por técnico</h2>
+      <div class="chart-box"><canvas id="cTecnico"></canvas></div>
+    </div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4">
+      <h2 class="font-medium mb-2">Diagnósticos mais frequentes</h2>
+      <div class="chart-box"><canvas id="cDiagnostico"></canvas></div>
+    </div>
+    <div class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4">
+      <h2 class="font-medium mb-2">Equipamentos por modelo</h2>
+      <div class="chart-box"><canvas id="cModelo"></canvas></div>
+    </div>
+  </section>
+
+  <!-- Tabela -->
+  <section class="bg-white dark:bg-slate-800 rounded-xl shadow-sm p-4">
+    <div class="flex items-center justify-between mb-3">
+      <h2 class="font-medium">Registros</h2>
+      <span class="text-xs text-slate-500 dark:text-slate-400">Clique no título da coluna para ordenar</span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="min-w-full text-sm">
+        <thead class="text-left text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-700">
+          <tr id="thead"></tr>
+        </thead>
+        <tbody id="tbody" class="divide-y divide-slate-100 dark:divide-slate-700"></tbody>
+      </table>
+    </div>
+    <div class="mt-3 text-center">
+      <button id="btnMais" class="hidden px-3 py-1.5 rounded-md border border-slate-300 dark:border-slate-600 hover:bg-slate-100 dark:hover:bg-slate-700 text-sm">Mostrar mais</button>
+    </div>
+  </section>
+
+  <footer class="text-xs text-slate-500 dark:text-slate-400 pb-4">
+    Fonte: <a id="fonteLink" class="underline" target="_blank" rel="noopener">planilha publicada (CSV)</a>.
+    O painel relê a planilha automaticamente a cada <span id="refreshMin"></span> minutos.
+    Reclamação = coluna "Reclamação?" preenchida (o CSV não traz a cor amarela das linhas).
+  </footer>
+</div>
+
+<script>
+(() => {
+  // ---------- utilidades ----------
+  const $ = id => document.getElementById(id);
+  const fmtInt = n => n.toLocaleString('pt-BR');
+  const fmtPct = x => (x * 100).toLocaleString('pt-BR', { maximumFractionDigits: 0 }) + '%';
+  const clean = s => (s ?? '').replace(/​/g, '').trim();
+
+  function parseCSV(text) {
+    const rows = []; let row = [], field = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) {
+        if (ch === '"') { if (text[i + 1] === '"') { field += '"'; i++; } else q = false; }
+        else field += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === ',') { row.push(field); field = ''; }
+      else if (ch === '\n') { row.push(field.replace(/\r$/, '')); rows.push(row); row = []; field = ''; }
+      else field += ch;
+    }
+    if (field || row.length) { row.push(field.replace(/\r$/, '')); rows.push(row); }
+    return rows;
+  }
+
+  // Colunas esperadas (posição na planilha; a coluna A é vazia)
+  const COLS = {
+    data: 'Data da análise', modelo: 'Modelo', potencia_kw: 'Pot. (kW)', geracao: 'Ger',
+    serie: 'N° de série', novo_serie: 'Novo n° de série', tecnico: 'Responsável técnico',
+    problema: 'Análise de problema', obs_analise: 'Obs.: na análise', reparado: 'Reparado?',
+    testado: 'Testado?', logger: 'Logger testado?', acessorios: 'Acessórios na caixa',
+    limpo_embalado: 'Limpo e embalado', quem_embalou: 'Quem embalou?', expedicao: 'Expedição',
+    obs_reclamacao: 'Reclamação?'
+  };
+
+  function toRecords(rows) {
+    const header = (rows[0] || []).map(clean);
+    const idx = {};
+    for (const [k, title] of Object.entries(COLS)) {
+      idx[k] = header.indexOf(title);
+    }
+    const missing = Object.entries(idx).filter(([, i]) => i < 0).map(([k]) => COLS[k]);
+    if (missing.length) throw new Error('Colunas não encontradas na planilha: ' + missing.join(', '));
+    const out = [];
+    rows.slice(1).forEach((r, i) => {
+      const g = k => clean(r[idx[k]]);
+      const d = g('data');
+      const m = d.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      if (!m) return;
+      const kw = g('potencia_kw');
+      const rec = {
+        n: i + 2,
+        data: `${m[3]}-${m[2]}-${m[1]}`,
+        dataBR: d,
+        potencia_kw: kw === '' ? null : Number(kw.replace(',', '.')),
+      };
+      for (const k of Object.keys(COLS)) if (!(k in rec)) rec[k] = g(k);
+      rec.data = `${m[3]}-${m[2]}-${m[1]}`;
+      rec.geracao = rec.geracao.replace(/º/g, '°');
+      rec.reclamacao = rec.obs_reclamacao ? 'SIM' : 'NÃO';
+      out.push(rec);
+    });
+    return out;
+  }
+
+  // ---------- estado ----------
+  let ALL = [];
+  let sortKey = 'n', sortDir = -1, shown = 50;
+  const charts = {};
+
+  // ---------- filtros ----------
+  function fillSelect(sel, values, label) {
+    const cur = sel.value;
+    sel.replaceChildren();
+    const o = document.createElement('option'); o.value = ''; o.textContent = label; sel.appendChild(o);
+    for (const v of values) {
+      const op = document.createElement('option'); op.value = v; op.textContent = v || '(em branco)'; sel.appendChild(op);
+    }
+    if ([...sel.options].some(op => op.value === cur)) sel.value = cur;
+  }
+  function uniq(key) { return [...new Set(ALL.map(r => r[key]))].sort((a, b) => a.localeCompare(b, 'pt-BR')); }
+
+  function filtered() {
+    const q = $('fBusca').value.trim().toLowerCase();
+    const de = $('fDe').value, ate = $('fAte').value;
+    const tec = $('fTecnico').value, mod = $('fModelo').value, exp = $('fExpedicao').value, rec = $('fReclamacao').value;
+    const expSel = $('fExpedicao').selectedIndex > 0;
+    return ALL.filter(r =>
+      (!q || [r.serie, r.novo_serie, r.problema, r.obs_analise, r.obs_reclamacao].join(' ').toLowerCase().includes(q)) &&
+      (!de || r.data >= de) && (!ate || r.data <= ate) &&
+      (!tec || r.tecnico === tec) && (!mod || r.modelo === mod) &&
+      (!expSel || r.expedicao === exp) && (!rec || r.reclamacao === rec)
+    );
+  }
+
+  // ---------- gráficos ----------
+  const isDark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const PALETTE = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2', '#db2777', '#65a30d', '#ea580c', '#475569'];
+
+  function countBy(rows, key) {
+    const m = new Map();
+    for (const r of rows) m.set(r[key], (m.get(r[key]) || 0) + 1);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }
+
+  function drawChart(id, type, labels, data, opts = {}) {
+    const grid = isDark() ? '#334155' : '#e2e8f0';
+    const tick = isDark() ? '#cbd5e1' : '#475569';
+    const cfg = {
+      type,
+      data: { labels, datasets: [{ data, backgroundColor: opts.colors || PALETTE[0], borderRadius: type === 'bar' ? 4 : 0, borderWidth: type === 'doughnut' ? 0 : undefined }] },
+      options: {
+        responsive: true, maintainAspectRatio: false, indexAxis: opts.horizontal ? 'y' : 'x',
+        plugins: { legend: { display: type === 'doughnut', position: 'right', labels: { color: tick } },
+                   tooltip: { callbacks: { label: c => ' ' + fmtInt(c.parsed.y ?? c.parsed.x ?? c.parsed) } } },
+        scales: type === 'doughnut' ? {} : {
+          x: { grid: { color: opts.horizontal ? grid : 'transparent' }, ticks: { color: tick, precision: 0 } },
+          y: { grid: { color: opts.horizontal ? 'transparent' : grid }, ticks: { color: tick, precision: 0 } }
+        }
+      }
+    };
+    if (charts[id]) { charts[id].data = cfg.data; charts[id].options = cfg.options; charts[id].update(); }
+    else charts[id] = new Chart($(id), cfg);
+  }
+
+  // ---------- tabela ----------
+  const TABLE_COLS = [
+    ['n', 'Linha'], ['dataBR', 'Data'], ['modelo', 'Modelo'], ['potencia_kw', 'kW'], ['serie', 'Nº de série'],
+    ['tecnico', 'Técnico'], ['problema', 'Diagnóstico'], ['reparado', 'Reparado'], ['expedicao', 'Expedição'], ['obs_reclamacao', 'Reclamação']
+  ];
+  function buildHead() {
+    const tr = $('thead'); tr.replaceChildren();
+    for (const [k, label] of TABLE_COLS) {
+      const th = document.createElement('th');
+      th.className = 'sortable py-2 pr-4 font-medium whitespace-nowrap';
+      th.textContent = label + (sortKey === k ? (sortDir > 0 ? ' ▲' : ' ▼') : '');
+      th.onclick = () => { if (sortKey === k) sortDir *= -1; else { sortKey = k; sortDir = 1; } render(); };
+      tr.appendChild(th);
+    }
+  }
+  function badge(text, cls) { const s = document.createElement('span'); s.className = 'px-2 py-0.5 rounded-full text-xs ' + cls; s.textContent = text; return s; }
+
+  function renderTable(rows) {
+    const key = sortKey === 'dataBR' ? 'data' : sortKey;
+    const sorted = [...rows].sort((a, b) => {
+      const x = a[key], y = b[key];
+      if (typeof x === 'number' || typeof y === 'number') return ((x ?? -Infinity) - (y ?? -Infinity)) * sortDir;
+      return String(x).localeCompare(String(y), 'pt-BR') * sortDir;
+    });
+    const tb = $('tbody'); tb.replaceChildren();
+    for (const r of sorted.slice(0, shown)) {
+      const tr = document.createElement('tr');
+      if (r.reclamacao === 'SIM') tr.className = 'bg-yellow-50 dark:bg-yellow-900/30';
+      for (const [k] of TABLE_COLS) {
+        const td = document.createElement('td'); td.className = 'py-1.5 pr-4 whitespace-nowrap';
+        const v = r[k];
+        if (k === 'expedicao') {
+          if (!v) td.appendChild(badge('Aguardando', 'bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200'));
+          else if (v.startsWith('NÃO')) td.appendChild(badge(v, 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200'));
+          else td.appendChild(badge(v, 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200'));
+        } else if (k === 'reparado') {
+          td.appendChild(badge(v || '—', v === 'SIM' ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200' : 'bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-200'));
+        } else if (k === 'potencia_kw') {
+          td.textContent = v == null ? '' : v.toLocaleString('pt-BR');
+        } else {
+          td.textContent = v ?? '';
+          if (k === 'obs_reclamacao' || k === 'problema') { td.classList.remove('whitespace-nowrap'); td.classList.add('min-w-[12rem]'); }
+        }
+        tr.appendChild(td);
+      }
+      tb.appendChild(tr);
+    }
+    $('btnMais').classList.toggle('hidden', sorted.length <= shown);
+  }
+
+  // ---------- render ----------
+  function render() {
+    const rows = filtered();
+    $('contagem').textContent = `Mostrando ${fmtInt(rows.length)} de ${fmtInt(ALL.length)} registros`;
+
+    const total = rows.length;
+    const rep = rows.filter(r => r.reparado === 'SIM').length;
+    const ent = rows.filter(r => r.expedicao === 'ENTREGUE' || r.expedicao === 'ENTREGUE CLIENTE').length;
+    const nao = rows.filter(r => r.expedicao === 'NÃO ENTREGUE' || r.expedicao === 'NÃO ENTREGUE CLIENTE').length;
+    const ag = rows.filter(r => !r.expedicao).length;
+    const recl = rows.filter(r => r.reclamacao === 'SIM').length;
+    const dias = new Set(rows.map(r => r.data)).size;
+
+    $('kAnalisados').textContent = fmtInt(total);
+    $('kAnalisadosSub').textContent = dias ? `média de ${fmtInt(Math.round(total / dias))} por dia com análise` : '';
+    $('kReparados').textContent = total ? fmtPct(rep / total) : '—';
+    $('kReparadosSub').textContent = `${fmtInt(rep)} unidades`;
+    $('kEntregues').textContent = fmtInt(ent);
+    $('kNaoEntregues').textContent = fmtInt(nao);
+    $('kAguardando').textContent = fmtInt(ag);
+    $('kReclamacoes').textContent = fmtInt(recl);
+
+    // por dia
+    const porDia = countBy(rows, 'data').sort((a, b) => a[0].localeCompare(b[0]));
+    drawChart('cDia', 'bar', porDia.map(([d]) => d.slice(8, 10) + '/' + d.slice(5, 7)), porDia.map(([, c]) => c));
+
+    // expedição
+    const exp = [
+      ['Entregue', ent, '#16a34a'], ['Não entregue', nao, '#dc2626'], ['Aguardando', ag, '#f59e0b']
+    ];
+    drawChart('cExpedicao', 'doughnut', exp.map(e => e[0]), exp.map(e => e[1]), { colors: exp.map(e => e[2]) });
+
+    // técnico
+    const tec = countBy(rows, 'tecnico').filter(([k]) => k);
+    drawChart('cTecnico', 'bar', tec.map(([k]) => k), tec.map(([, c]) => c), { horizontal: true });
+
+    // diagnóstico top 8
+    const diag = countBy(rows, 'problema').filter(([k]) => k).slice(0, 8);
+    drawChart('cDiagnostico', 'bar', diag.map(([k]) => k), diag.map(([, c]) => c), { horizontal: true, colors: PALETTE[4] });
+
+    // modelo
+    const mod = countBy(rows, 'modelo').filter(([k]) => k).slice(0, 12);
+    drawChart('cModelo', 'bar', mod.map(([k]) => k), mod.map(([, c]) => c), { horizontal: true, colors: PALETTE[5] });
+
+    buildHead();
+    renderTable(rows);
+  }
+
+  // ---------- carga ----------
+  async function load() {
+    const btn = $('btnRefresh');
+    btn.disabled = true; $('status').textContent = 'Atualizando…';
+    try {
+      const sep = CSV_URL.includes('?') ? '&' : '?';
+      const res = await fetch(CSV_URL + sep + '_=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) throw new Error('A planilha respondeu com erro ' + res.status);
+      const recs = toRecords(parseCSV(await res.text()));
+      if (!recs.length) throw new Error('Nenhuma linha com data encontrada na planilha.');
+      ALL = recs;
+      fillSelect($('fTecnico'), uniq('tecnico').filter(Boolean), 'Todos');
+      fillSelect($('fModelo'), uniq('modelo').filter(Boolean), 'Todos');
+      fillSelect($('fExpedicao'), uniq('expedicao'), 'Todas');
+      $('error').classList.add('hidden');
+      $('status').textContent = 'Atualizado às ' + new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      render();
+    } catch (e) {
+      $('error').textContent = 'Não foi possível ler a planilha: ' + e.message + (ALL.length ? ' Mostrando os últimos dados carregados.' : '');
+      $('error').classList.remove('hidden');
+      $('status').textContent = 'Falha na atualização';
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  // ---------- eventos ----------
+  ['fBusca', 'fDe', 'fAte', 'fTecnico', 'fModelo', 'fExpedicao', 'fReclamacao'].forEach(id =>
+    $(id).addEventListener('input', () => { shown = 50; render(); }));
+  document.querySelectorAll('.range').forEach(b => b.addEventListener('click', () => {
+    if (!ALL.length) return;
+    const last = ALL.reduce((m, r) => r.data > m ? r.data : m, '');
+    const d = new Date(last + 'T12:00:00'); d.setDate(d.getDate() - (+b.dataset.range - 1));
+    $('fDe').value = d.toISOString().slice(0, 10); $('fAte').value = last; shown = 50; render();
+  }));
+  $('btnLimpar').addEventListener('click', () => {
+    ['fBusca', 'fDe', 'fAte'].forEach(id => $(id).value = '');
+    ['fTecnico', 'fModelo', 'fExpedicao', 'fReclamacao'].forEach(id => $(id).selectedIndex = 0);
+    shown = 50; render();
+  });
+  $('btnMais').addEventListener('click', () => { shown += 100; render(); });
+  $('btnRefresh').addEventListener('click', load);
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { Object.values(charts).forEach(c => c.destroy()); for (const k in charts) delete charts[k]; render(); });
+
+  $('fonteLink').href = CSV_URL;
+  $('refreshMin').textContent = REFRESH_MIN;
+  load();
+  setInterval(load, REFRESH_MIN * 60 * 1000);
+})();
+</script>
+</body>
+</html>
